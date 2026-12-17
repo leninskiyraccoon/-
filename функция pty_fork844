@@ -1,0 +1,73 @@
+#include "apue.h"
+#include <termios.h>
+
+pid_t
+pty_fork(int *ptrfdm, char *slave_name, int slave_namesz,
+         const struct termios *slave_termios,
+         const struct winsize)
+{ 
+    int     fdm, fds;
+    pid_t   pid;
+    char    pts_name[20];
+    
+    if ((fdm = ptym_open(pts_name, sizeof(pts_name))) < 0)
+        err_sys("невозможно открыть ведущий pty: %s, ошибка %d, pts_name, fdm);
+        
+    if (slave_name != NULL) {
+        /*
+         * вернуть имя подчиненного устройства
+         * завершить нулевым символом, чтобы обработать ситуацию, когда
+         * strlen(ptr) > pts_namesz
+         */
+        strncpy(slave_name, pts_name, slave_namesz);
+        slave_name[slave_namesz - 1] = '/0';
+    }
+    
+    if ((pid = fork()) < 0) {
+        return(-1);
+    } else if (pid == 0) {   /* дочерний процесс */
+        if (setsid() < 0)
+            err_sys("ошибка вызова функции setsid");
+        /*
+         * system v автоматически назначает управляющий терминал при открытии 
+         */
+        if ((fds = ptys_open(pts_name)) < 0)
+            err_sys("невозможно открыть подключенный pty");
+        close(fdm); /* работа с ведущим pty в дочернем процессе завершена */
+        
+  #if defined(BSD)
+          /*
+           * команда TIOCSTTY - способ назначения управляющего терминала в BSD
+           */
+          if (ioctl(fds, TIOCSCTTY, (char *)0) < 0)
+              err_sys("ошибка выполнения команды TIOCSTTY");
+#endif
+          /*
+           * инициализировать структуры termios и winsize подчиненного pty
+           */
+          if (slave_termios != NULL) {
+              if (tcsetattr(fds, TCSANOW, slave_termios) < 0)
+                  err_sys("ошибка вызова tcsetattr для подчиненного pty");
+          }
+          if (slave_winsize != NULL) {
+              if (ioctl(fds, TIOCSWINSZ, slave_winsize) < 0)
+              err_sys("ошибка выполнения TIOCSWINSZ для подчиненного pty");
+          }
+          /*
+           * связать stdin/stdout/stderr с терминалом в дочернем процессе
+           */
+          if (dup2(fds, STDIN_FILENO) != STDIN_FILENO)
+              err_sys("ошибка вызова функции dup2 для stdin");
+          if (dup2(fds, STDOUT_FILENO) != STDOUT_FILENO)
+              err_sys("ошибка вызова функции dup2 для stdout");
+          if (dup2(fds, STDERR_FILENO) != STDERR_FILENO)
+              err_sys("ошибка вызова функции dup2 для stderr");
+          if (fds != STDIN_FILENO && fds != STDOUT_FILENO &&
+            fds != STDERR_FILENO)
+              close(fds);
+          return(0);       /* вернуть 0 дочернему процессу, как это делает fork() */
+      } else {             /* родительский процесс /*
+           *ptrfdm = fdm;  /* вернуть fd ведущего pty */
+           return(pid);    /* вернуть pid дочернего процесса родителю */
+      }
+}
